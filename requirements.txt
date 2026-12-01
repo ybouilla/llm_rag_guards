@@ -1,0 +1,12 @@
+transformers>=4.45
+torch
+accelerate
+sentencepiece
+datasets
+pandas
+neo4j-graphrag[sentence-transformers]
+cerbos
+fastapi
+uvicorn
+pyyaml
+matplotlib

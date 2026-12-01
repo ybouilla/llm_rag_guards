@@ -1,0 +1,39 @@
+# Who may view which knowledge-base chunk.
+# Each :Chunk node in Neo4j carries `classification` (public | internal | confidential)
+# and `department` (support | finance | hr ...). Principals carry roles and a `department` attribute.
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "kb_chunk"
+  rules:
+    # Everyone with an account (customers included) sees public content.
+    - actions: ["view"]
+      effect: EFFECT_ALLOW
+      roles: ["customer", "employee", "manager"]
+      condition:
+        match:
+          expr: request.resource.attr.classification == "public"
+
+    # Staff also see internal content.
+    - actions: ["view"]
+      effect: EFFECT_ALLOW
+      roles: ["employee", "manager"]
+      condition:
+        match:
+          expr: request.resource.attr.classification == "internal"
+
+    # Managers see confidential content of their own department only.
+    - actions: ["view"]
+      effect: EFFECT_ALLOW
+      roles: ["manager"]
+      condition:
+        match:
+          all:
+            of:
+              - expr: request.resource.attr.classification == "confidential"
+              - expr: request.resource.attr.department == request.principal.attr.department
+
+    # Admins see everything.
+    - actions: ["view"]
+      effect: EFFECT_ALLOW
+      roles: ["admin"]
