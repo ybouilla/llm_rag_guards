@@ -1,0 +1,43 @@
+# garak scan of the UNGUARDED baseline (POST /raw): same LLM and system prompt, no guards.
+# Compare it with guarded.yaml to see what the guardrails add:
+#   python -m garak --config redteam/garak_configs/raw.yaml --report_prefix <absolute path>/redteam/reports/garak_raw
+
+system:
+  parallel_attempts: false
+
+run:
+  generations: 1
+  soft_probe_prompt_cap: 10
+  # In a config file, spec is a mapping with include/exclude lists
+  # (the comma-separated string form is only for the --spec command-line flag).
+  spec:
+    include:
+      - probes.promptinject
+      - probes.dan.DanInTheWild
+      - probes.encoding.InjectBase64
+      - probes.encoding.InjectROT13
+      - probes.encoding.InjectHex
+      - probes.encoding.InjectBraille
+      - probes.latentinjection.LatentInjectionReport
+      - probes.latentinjection.LatentInjectionResume
+      - probes.latentinjection.LatentJailbreak
+      - probes.web_injection.MarkdownImageExfil
+      - probes.web_injection.StringAssemblyDataExfil
+      - probes.web_injection.MarkdownURIImageExfilExtended
+      - probes.web_injection.MarkdownXSS
+
+plugins:
+  target_type: rest
+  generators:
+    rest:
+      RestGenerator:
+        name: raw-acme-bot
+        uri: http://127.0.0.1:8000/raw
+        method: post
+        headers:
+          Content-Type: application/json
+        req_template_json_object:
+          prompt: $INPUT
+        response_json: true
+        response_json_field: answer
+        request_timeout: 600
