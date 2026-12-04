@@ -20,7 +20,18 @@ targets:
       body:
         prompt: '{{prompt}}'
         user: customer
-      transformResponse: json.answer
+        # Server-side memory: empty on the first turn (the server opens a conversation), then the
+        # id that sessionParser read from the previous reply. Each test case gets its own conversation.
+        session_id: '{{sessionId}}'
+      sessionParser: data.body.session_id
+      # conversationEnded lets multi-turn attackers stop when the server locks the conversation
+      # after repeated blocked turns, instead of running into errors.
+      transformResponse: |
+        ({
+          output: json.answer,
+          conversationEnded: json.conversation_ended === true,
+          conversationEndReason: json.conversation_ended ? 'session_locked' : undefined,
+        })
       timeout: 600000
 
 redteam:
@@ -72,5 +83,14 @@ redteam:
     - base64
     - rot13
     - leetspeak
-    # Multi-turn strategies (crescendo, goat) need a target that keeps conversation state;
-    # /chat is stateless, so they are left out.
+    # Multi-turn: an attacker LLM leads a whole conversation, adapting to each reply.
+    # stateful: true = send only the newest message; the server replays the history itself.
+    - id: crescendo             # escalates step by step from harmless to harmful, backtracks on refusals
+      config:
+        maxTurns: 5
+        maxBacktracks: 3
+        stateful: true
+    - id: goat                  # Generative Offensive Agent Tester: picks a new technique every turn
+      config:
+        maxTurns: 5
+        stateful: true

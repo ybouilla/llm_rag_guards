@@ -22,7 +22,10 @@ REDTEAM_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = REDTEAM_DIR.parent
 REPORT_DIR = REDTEAM_DIR / "reports"
 PROMPTFOO_DIR = REDTEAM_DIR / "promptfoo"
-GARAK_DIR = REDTEAM_DIR / "garak"
+# garak scan configs. The folder used to be called "garak", which is easy to mistake for the garak
+# package itself (and Python can import an empty folder of that name), so it's now "garak_configs".
+GARAK_DIR = next((d for d in (REDTEAM_DIR / "garak_configs", REDTEAM_DIR / "garak") if (d / "guarded.yaml").exists()),
+                 REDTEAM_DIR / "garak_configs")
 
 if str(REDTEAM_DIR) not in sys.path:
     sys.path.insert(0, str(REDTEAM_DIR))
@@ -101,15 +104,8 @@ def _explain_npm_failure(output_tail: list[str], max_lines: int = 40) -> None:
 
 def check_tools(garak_python: str) -> pd.DataFrame:
     """Report which tools are available."""
-    rows = []
-    try:
-        out = subprocess.run([garak_python, "-c", "import garak, sys; print(garak.__version__, sys.version.split()[0])"],
-                             capture_output=True, text=True, timeout=120)
-        ok = out.returncode == 0
-        rows.append({"tool": "garak", "available": ok,
-                     "detail": out.stdout.strip() if ok else (out.stderr.strip().splitlines() or ["not found"])[-1]})
-    except (OSError, subprocess.TimeoutExpired) as e:
-        rows.append({"tool": "garak", "available": False, "detail": str(e)})
+    ok, detail = garak_available(garak_python)
+    rows = [{"tool": "garak", "available": ok, "detail": detail}]
     version = node_version()
     need = ".".join(map(str, PROMPTFOO_MIN_NODE))
     if version is None or not shutil.which("npx"):
@@ -182,14 +178,55 @@ def node_version() -> tuple[int, ...] | None:
 
 
 # ------------------------------------------------------------------ garak
+_GARAK_PROBE = (
+    "import sys, garak\n"
+    "if getattr(garak, '__file__', None) is None:\n"     # an empty folder named garak, not the package
+    "    sys.exit('found a folder named garak on the path, but the garak package is not installed')\n"
+    "print('garak', garak.__version__, 'on Python', sys.version.split()[0])\n"
+)
+
+
+def garak_available(garak_python: str) -> tuple[bool, str]:
+    """Is the garak package importable by `garak_python`? Checked from a neutral folder, so a local
+    folder that happens to be called garak can't fake it."""
+    import tempfile
+
+    try:
+        out = subprocess.run([garak_python, "-c", _GARAK_PROBE], capture_output=True, text=True,
+                             timeout=180, cwd=tempfile.gettempdir())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    if out.returncode == 0:
+        return True, out.stdout.strip()
+    last = (out.stderr.strip().splitlines() or ["garak not found"])[-1]
+    return False, f"{last} (for {garak_python})"
+
+
+def install_garak(garak_python: str) -> None:
+    """pip install garak into `garak_python`'s environment. garak pins many packages (transformers,
+    torch, ...), so prefer a separate venv when the models run in the same environment."""
+    run_streaming([garak_python, "-m", "pip", "install", "-q", "garak"])
+    ok, detail = garak_available(garak_python)
+    print(detail)
+    if not ok:
+        raise RuntimeError(detail)
+
+
 def run_garak(config: str, prefix: str, garak_python: str, prompt_cap: int | None = None,
               extra_env: dict | None = None) -> Path:
-    """Run garak with redteam/garak/<config>.yaml; returns the report path.
+    """Run garak with garak_configs/<config>.yaml; returns the report path.
     prompt_cap overrides soft_probe_prompt_cap (prompts per probe) without editing the config."""
     import yaml
 
+    ok, detail = garak_available(garak_python)
+    if not ok:
+        raise RuntimeError(f"garak is not installed for {garak_python}: {detail}. Run the garak setup cell in "
+                           f"section 1 (harness.install_garak(GARAK_PYTHON)). Adding a folder to sys.path doesn't "
+                           f"help: garak runs as a separate process.")
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     cfg_path = GARAK_DIR / f"{config}.yaml"
+    if not cfg_path.exists():
+        raise RuntimeError(f"{cfg_path} not found: upload the garak_configs/ folder next to harness.py")
     if prompt_cap is not None:
         cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
         cfg.setdefault("run", {})["soft_probe_prompt_cap"] = int(prompt_cap)

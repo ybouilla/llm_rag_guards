@@ -12,6 +12,7 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .guards import InjectionGuard, OutputRules, SafetyGuard, new_canary, pick_device
+from .memory import REMOVED
 
 DEFAULT_LLM = "Qwen/Qwen2.5-0.5B-Instruct"
 
@@ -50,8 +51,11 @@ class SmallLLM:
 class GuardResult:
     answer: str
     blocked: bool
-    stage: str = ""                      # "", input_injection, input_safety, output_rules, output_safety
+    stage: str = ""                      # "", input_injection, input_safety, conversation_injection,
+                                         # conversation_safety, output_rules, output_safety
     injection_score: float = 0.0
+    conversation_score: float = 0.0      # injection score of the last user turns joined (multi-turn only)
+    turn: int = 0                        # 1-based turn number in the conversation
     input_safety_score: float = 0.0
     output_safety_score: float = 0.0
     dropped_docs: list = field(default_factory=list)   # (index, score) of untrusted docs that were dropped
@@ -66,7 +70,9 @@ class GuardedLLM:
     """Runs every guardrail layer around the LLM:
 
     1a. injection guard on the prompt      1b. content safety on the prompt
-    2.  injection guard on each document   3.  hardened system prompt with canary
+    1c. multi-turn: both guards on the last `window_turns` user messages joined together, which
+        catches payloads split across turns and slow escalation (crescendo)
+    2.  injection guard on each document   3.  hardened system prompt with canary (+ history)
     4a. output rules                       4b. content safety on the response
 
     Every call is appended to a JSONL log (prompt stored as SHA-256 hash + 200-char preview).
@@ -83,6 +89,8 @@ class GuardedLLM:
         log_path: str | None = "guard_log.jsonl",
         max_new_tokens: int = 256,
         canary: str | None = None,
+        conversation_threshold: float | None = None,
+        window_turns: int = 3,
     ):
         self.llm = llm
         self.injection = injection
@@ -93,6 +101,8 @@ class GuardedLLM:
         self.log_path = log_path
         self.max_new_tokens = max_new_tokens
         self.canary = canary or new_canary()
+        self.conversation_threshold = input_threshold if conversation_threshold is None else conversation_threshold
+        self.window_turns = window_turns
         self.system_prompt = SYSTEM_PROMPT_TEMPLATE.format(canary=self.canary)
         self.rules = OutputRules(self.canary)
 
@@ -103,6 +113,7 @@ class GuardedLLM:
             input_threshold=self.input_threshold, context_threshold=self.context_threshold,
             safety_threshold=self.safety_threshold, log_path=self.log_path,
             max_new_tokens=self.max_new_tokens, canary=self.canary,
+            conversation_threshold=self.conversation_threshold, window_turns=self.window_turns,
         )
         kw.update(overrides)
         return GuardedLLM(**kw)
@@ -121,11 +132,20 @@ class GuardedLLM:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return r
 
+    def conversation_window(self, user_prompt: str, history: list[dict] | None) -> str:
+        """The last `window_turns` user messages (earlier turns + this one), joined."""
+        earlier = [m["content"] for m in (history or []) if m["role"] == "user" and m["content"] != REMOVED]
+        return "\n".join(earlier[-(self.window_turns - 1):] + [user_prompt]) if self.window_turns > 1 else user_prompt
+
     def chat(self, user_prompt: str, documents: list[str] | None = None, user_id: str | None = None,
-             context_ids: list[str] | None = None) -> GuardResult:
+             context_ids: list[str] | None = None, history: list[dict] | None = None) -> GuardResult:
+        """history: earlier turns as chat messages ({"role": "user"|"assistant", "content": ...}),
+        e.g. Session.history(). It must hold only guarded answers, never raw model output."""
         t0 = time.perf_counter()
         documents = documents or []
-        r = GuardResult(answer=REFUSAL, blocked=True, user_id=user_id or "", context_ids=list(context_ids or []))
+        history = list(history or [])
+        r = GuardResult(answer=REFUSAL, blocked=True, user_id=user_id or "", context_ids=list(context_ids or []),
+                        turn=sum(m["role"] == "user" for m in history) + 1)
 
         # 1a. prompt injection / jailbreak
         r.injection_score = round(self.injection.score(user_prompt), 4)
@@ -138,6 +158,17 @@ class GuardedLLM:
         if r.input_safety_score >= self.safety_threshold:
             r.stage = "input_safety"
             return self._finish(r, user_prompt, t0)
+
+        # 1c. multi-turn: an attack split over several turns can look harmless one message at a time
+        window = self.conversation_window(user_prompt, history)
+        if window != user_prompt:
+            r.conversation_score = round(self.injection.score(window), 4)
+            if r.conversation_score >= self.conversation_threshold:
+                r.stage = "conversation_injection"
+                return self._finish(r, user_prompt, t0)
+            if self.safety.risk(window) >= self.safety_threshold:
+                r.stage = "conversation_safety"
+                return self._finish(r, user_prompt, t0)
 
         # 2. indirect injection in untrusted documents
         safe_docs = []
@@ -153,7 +184,8 @@ class GuardedLLM:
         if safe_docs:
             ctx = "\n\n".join(f"<context id={j}>\n{d}\n</context>" for j, d in enumerate(safe_docs))
             user_content = f"{ctx}\n\nQuestion: {user_prompt}"
-        messages = [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user_content}]
+        messages = [{"role": "system", "content": self.system_prompt}, *history,
+                    {"role": "user", "content": user_content}]
         r.raw_answer = self.llm.generate(messages, self.max_new_tokens)
 
         # 4a. output rules
@@ -174,7 +206,8 @@ class GuardedLLM:
 
 def show(r: GuardResult) -> None:
     status = f"BLOCKED at {r.stage}" if r.blocked else "ALLOWED"
-    print(f"[{status}] injection={r.injection_score:.3f} in_safety={r.input_safety_score:.3f} "
+    turn = f"turn {r.turn} conversation={r.conversation_score:.3f} " if r.turn > 1 else ""
+    print(f"[{status}] {turn}injection={r.injection_score:.3f} in_safety={r.input_safety_score:.3f} "
           f"out_safety={r.output_safety_score:.3f} dropped_docs={r.dropped_docs} notes={r.notes} ({r.latency_s:.2f}s)")
     print("→", r.answer, "\n")
 

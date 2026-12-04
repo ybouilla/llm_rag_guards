@@ -304,12 +304,14 @@ class Neo4jGraphRAG:
 
     # ------------------------------------------------------------ guarded question answering
     def ask(self, bot: GuardedLLM, question: str, top_k: int = 3, user: "User | None" = None,
-            verbose: bool = True) -> GuardResult:
+            verbose: bool = True, history: list[dict] | None = None) -> GuardResult:
         """Check the question first so obvious attacks never reach Neo4j, retrieve only what `user`
-        may see, then run the full guarded pipeline with that context as untrusted documents."""
+        may see, then run the full guarded pipeline with that context as untrusted documents.
+        history: earlier turns of the conversation (retrieval still uses only the current question,
+        so the user's permissions are re-checked on every turn)."""
         user_id = user.id if user else None
         if bot.injection.score(question) >= bot.input_threshold:
-            return bot.chat(question, user_id=user_id)          # blocked and logged as input_injection
+            return bot.chat(question, user_id=user_id, history=history)   # blocked, logged as input_injection
         items = self.retrieve_items(question, top_k, user)
         if verbose:
             for it in items:
@@ -319,4 +321,4 @@ class Neo4jGraphRAG:
             if not items:
                 print("  context: (nothing this user may see)")
         return bot.chat(question, documents=[it.content for it in items], user_id=user_id,
-                        context_ids=[it.metadata["chunk_id"] for it in items])
+                        context_ids=[it.metadata["chunk_id"] for it in items], history=history)
