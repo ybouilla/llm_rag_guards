@@ -19,7 +19,7 @@ from typing import Any
 
 RESOURCE_KIND = "kb_chunk"
 ACTION = "view"
-POLICY_DIR = Path(__file__).parent / "cerbos_policies"
+POLICY_DIR = Path(__file__).resolve().parent.parent / "cerbos_policies"   # repo root: mounted into Cerbos
 RESOURCE_PREFIX = "request.resource.attr."
 
 

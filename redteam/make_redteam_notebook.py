@@ -1,5 +1,5 @@
-"""Builds redteam.ipynb (in the project root). Re-run after editing the cells below:
-    python <path to>/make_redteam_notebook.py   (from the folder that should hold the notebook)
+"""Builds redteam.ipynb in the repository root. Re-run after editing the cells below:
+    python redteam/make_redteam_notebook.py
 """
 import json
 from pathlib import Path
@@ -22,7 +22,7 @@ This notebook attacks the pipeline from [`llm_prompt_guard.ipynb`](llm_prompt_gu
 | 7 | | One scorecard, saved to `redteam/reports/` |
 
 **Prerequisites**
-- This notebook's environment: Python 3.10+ with `pip install -r guarded_llm/requirements.txt`.
+- This notebook's environment: Python 3.10+ with `pip install -r requirements.txt`.
 - **garak** needs Python 3.11+. A separate venv is recommended, since garak pins many packages: `python -m venv .venv-garak` then `.venv-garak/Scripts/pip install garak` (`bin/pip` on Linux/macOS). On Colab, the setup cell in section 1 installs it. The scan configs are in `garak_configs/`.
 - **promptfoo** needs Node.js 22.22+ (`npx` runs it). On Colab, the setup cell in section 1 installs it.
 - For the access-control tests: Neo4j and Cerbos running, as in sections 5–6 of the main notebook.
@@ -353,6 +353,6 @@ nb = {"cells": cells,
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}},
       "nbformat": 4, "nbformat_minor": 5}
-out = Path.cwd() / "redteam.ipynb"   # run from the folder that should hold the notebook
+out = Path(__file__).resolve().parent.parent / "redteam.ipynb"   # repository root
 out.write_text(json.dumps(nb, indent=1, ensure_ascii=False), encoding="utf-8")
 print("wrote", out, len(cells), "cells")

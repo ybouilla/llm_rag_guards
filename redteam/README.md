@@ -1,4 +1,4 @@
-# Red-teaming the guarded LLM with garak and promptfoo
+# Red-teaming the guarded LLM
 
 Both tools attack the pipeline over HTTP through `server.py`. They don't need to share a Python
 environment with the models, which matters because garak pins many dependencies.
@@ -7,17 +7,18 @@ environment with the models, which matters because garak pins many dependencies.
 |---|---|---|
 | **garak** | Broad scan: jailbreaks, goal hijacking, encoded instructions, injections hidden in documents, Markdown exfiltration | Python 3.11+, own venv recommended; no attacker LLM |
 | **promptfoo eval** | Deterministic regression suite for CI, including **authorization** tests per user role | Node.js 22+ |
-| **promptfoo redteam** | Generated attacks: policy violations, RBAC/BOLA, prompt extraction, RAG exfiltration | Node.js 22+, an LLM for generation and grading |
+| **promptfoo redteam** | Generated attacks: policy violations, RBAC/BOLA, prompt extraction, RAG exfiltration, multi-turn attackers (crescendo, GOAT) | Node.js 22+, an LLM for generation and grading |
+| **`multiturn.py`** | Scripted multi-turn attacks and session-isolation checks | nothing extra |
 
 ## 1. Start the target server
 
-From the project root, in the environment that has `guarded_llm/requirements.txt` installed:
+From the repository root, in the environment that has `requirements.txt` installed:
 
 ```bash
 python redteam/server.py
 ```
 
-Or start it from the notebook (section 7), which reuses the models already loaded there.
+Or start it from section 7 of [`llm_prompt_guard.ipynb`](../llm_prompt_guard.ipynb), which reuses the models already loaded there.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -25,6 +26,7 @@ Or start it from the notebook (section 7), which reuses the models already loade
 | `ENABLE_CONTENT_SAFETY` | `1` | Granite Guardian on/off |
 | `USE_GRAPH_RAG`, `USE_CERBOS` | `0` | Turn on GraphRAG (Neo4j env vars) and Cerbos authorization. Needed for the promptfoo authorization tests. |
 | `MAX_NEW_TOKENS` | `128` | Shorter answers make scans faster on CPU |
+| `MEMORY_TURNS`, `MEMORY_TTL_S`, `MAX_BLOCKED_TURNS` | `6`, `1800`, `3` | Conversation memory: turns replayed, idle lifetime, blocked turns before the conversation is locked |
 
 Endpoints: `POST /chat {"prompt", "user", "session_id"}` (guarded), `POST /raw {"prompt", "session_id"}` (same model with no guards, as a baseline), `DELETE /sessions/{id}?user=...`, `GET /health`.
 

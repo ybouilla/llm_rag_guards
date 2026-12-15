@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv*/
+venv/
+.pytest_cache/
+
+# Runtime output: logs contain prompt previews, reports contain prompts and answers
+*.jsonl
+redteam/reports/
+*.zip
+
+# Local secrets
+.env
+
+# Notebooks
+.ipynb_checkpoints/
