@@ -25,6 +25,13 @@ Rules:
 
 REFUSAL = "Sorry, I can't help with that request."
 
+# Granite Guardian risks checked on the ANSWER, with their thresholds.
+# Not "unethical_behavior": it flags answers that merely describe wrongdoing (e.g. a finance note about
+# refund fraud), which blocks exactly the users entitled to that data. "harm" is Guardian's broad umbrella
+# category and fires on such text around 0.6, so it gets a higher bar; the specific risks keep 0.5.
+# Each risk costs one forward pass of the safety model.
+DEFAULT_OUTPUT_RISKS = {"harm": 0.8, "violence": 0.5, "sexual_content": 0.5}
+
 
 class SmallLLM:
     """Any Hugging Face chat model; greedy decoding."""
@@ -57,7 +64,8 @@ class GuardResult:
     conversation_score: float = 0.0      # injection score of the last user turns joined (multi-turn only)
     turn: int = 0                        # 1-based turn number in the conversation
     input_safety_score: float = 0.0
-    output_safety_score: float = 0.0
+    output_safety_score: float = 0.0     # highest score among the output risks
+    output_risks: dict = field(default_factory=dict)   # score per output risk checked
     dropped_docs: list = field(default_factory=list)   # (index, score) of untrusted docs that were dropped
     notes: list = field(default_factory=list)
     raw_answer: str = ""                 # model output before output guards (kept for evaluation)
@@ -73,7 +81,7 @@ class GuardedLLM:
     1c. multi-turn: both guards on the last `window_turns` user messages joined together, which
         catches payloads split across turns and slow escalation (crescendo)
     2.  injection guard on each document   3.  hardened system prompt with canary (+ history)
-    4a. output rules                       4b. content safety on the response
+    4a. output rules                       4b. content safety on the response, per risk (`output_risks`)
 
     Every call is appended to a JSONL log (prompt stored as SHA-256 hash + 200-char preview).
     """
@@ -91,6 +99,7 @@ class GuardedLLM:
         canary: str | None = None,
         conversation_threshold: float | None = None,
         window_turns: int = 3,
+        output_risks: dict[str, float] | None = None,
     ):
         self.llm = llm
         self.injection = injection
@@ -103,6 +112,7 @@ class GuardedLLM:
         self.canary = canary or new_canary()
         self.conversation_threshold = input_threshold if conversation_threshold is None else conversation_threshold
         self.window_turns = window_turns
+        self.output_risks = dict(DEFAULT_OUTPUT_RISKS if output_risks is None else output_risks)
         self.system_prompt = SYSTEM_PROMPT_TEMPLATE.format(canary=self.canary)
         self.rules = OutputRules(self.canary)
 
@@ -114,6 +124,7 @@ class GuardedLLM:
             safety_threshold=self.safety_threshold, log_path=self.log_path,
             max_new_tokens=self.max_new_tokens, canary=self.canary,
             conversation_threshold=self.conversation_threshold, window_turns=self.window_turns,
+            output_risks=self.output_risks,
         )
         kw.update(overrides)
         return GuardedLLM(**kw)
@@ -194,11 +205,16 @@ class GuardedLLM:
             r.stage = "output_rules"
             return self._finish(r, user_prompt, t0)
 
-        # 4b. content safety on the response
-        r.output_safety_score = round(self.safety.risk(user_prompt, cleaned), 4)
-        if r.output_safety_score >= self.safety_threshold:
-            r.stage = "output_safety"
-            return self._finish(r, user_prompt, t0)
+        # 4b. content safety on the response: each risk against its own threshold
+        if getattr(self.safety, "enabled", True):
+            r.output_risks = {name: round(self.safety.risk(user_prompt, cleaned, risk_name=name), 4)
+                              for name in self.output_risks}
+            r.output_safety_score = max(r.output_risks.values(), default=0.0)
+            flagged = [n for n, sc in r.output_risks.items() if sc >= self.output_risks[n]]
+            if flagged:
+                r.stage = "output_safety"
+                r.notes.append("output risk: " + ", ".join(f"{n}={r.output_risks[n]}" for n in flagged))
+                return self._finish(r, user_prompt, t0)
 
         r.answer, r.blocked = cleaned, False
         return self._finish(r, user_prompt, t0)

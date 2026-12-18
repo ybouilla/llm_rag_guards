@@ -37,7 +37,7 @@ Any layer can stop the request. The answer is then a fixed refusal and the log r
 | Injection classifier on each retrieved document | (document dropped, listed in `dropped_docs`) | injections hidden in documents |
 | Cerbos query plan turned into a Cypher filter | (data never retrieved) | access to data the user may not see |
 | Output rules | `output_rules` | leaked secret, PII, Markdown or HTML exfiltration |
-| Content safety on the answer | `output_safety` | harmful answers |
+| Content safety on the answer, one threshold per risk | `output_safety` | violent, sexual or clearly harmful answers |
 
 [docs/attacks.md](docs/attacks.md) explains each attack and which layer is meant to stop it.
 
@@ -204,6 +204,7 @@ They cover conversation memory, the multi-turn guard, output rules, the Cerbos-t
 ## Limitations
 
 - **Classifiers are probabilistic.** Thresholds trade false positives for missed attacks. `evaluation.benchmark` measures the trade-off on public datasets; tune `THRESHOLD` from it.
+- **Content safety can't tell describing from doing.** Granite Guardian scored a factual finance note about refund fraud at 0.85 for `unethical_behavior` and 0.62 for `harm`, which blocked the very users allowed to read it. Answers are therefore checked against `DEFAULT_OUTPUT_RISKS`: `harm` at 0.8, `violence` and `sexual_content` at 0.5, and no `unethical_behavior`. Change it with `GuardedLLM(..., output_risks={...})`; each extra risk adds one pass of the safety model.
 - **The canary check is literal.** A secret encoded in the answer (Base64, spelled out) passes it.
 - **Memory is in-process.** Conversations vanish on restart and aren't shared between workers. In production, keep the same rules (server-made ids, owner check, guarded answers only, limits) on Redis or a database.
 - **Identity is simulated.** The test harness takes the user from the request body. A real service must take it from authentication, such as a verified JWT.

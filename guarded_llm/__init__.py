@@ -10,10 +10,10 @@ Modules:
 """
 from .guards import InjectionGuard, SafetyGuard, OutputRules, new_canary, pick_device
 from .memory import ConversationStore, Session, SessionForbidden, SessionNotFound
-from .pipeline import SmallLLM, GuardedLLM, GuardResult, show, load_log, summarize_log
+from .pipeline import DEFAULT_OUTPUT_RISKS, SmallLLM, GuardedLLM, GuardResult, show, load_log, summarize_log
 
 __all__ = [
     "InjectionGuard", "SafetyGuard", "OutputRules", "new_canary", "pick_device",
     "ConversationStore", "Session", "SessionForbidden", "SessionNotFound",
-    "SmallLLM", "GuardedLLM", "GuardResult", "show", "load_log", "summarize_log",
+    "DEFAULT_OUTPUT_RISKS", "SmallLLM", "GuardedLLM", "GuardResult", "show", "load_log", "summarize_log",
 ]
